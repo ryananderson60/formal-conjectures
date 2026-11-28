@@ -66,7 +66,7 @@ def EvalsTo.map {σ τ : Type*} {f : σ → Option σ} {g : τ → Option τ} (t
     (htr : ∀ c c', f c = some c' → g (tr c) = some (tr c')) {a b : σ} (h : EvalsTo f a (some b)) :
     EvalsTo g (tr a) (some (tr b)) where
   steps := h.steps
-  evals_in_steps := h.induction_on (fun n c ↦ (flip bind g)^[n] (some (tr a)) = some (tr c)) rfl
+  evals_in_steps := EvalsTo.induction_on h (fun n c ↦ (flip bind g)^[n] (some (tr a)) = some (tr c)) rfl
     fun n c c' ih hc ↦ by rw [Function.iterate_succ_apply', ih]; exact htr c c' hc
 
 /-- Evaluating a polynomial with natural coefficients is monotone. -/
@@ -218,7 +218,7 @@ theorem stepAux_trStmt₁ (q : TM2.Stmt tm₁.Γ tm₁.Λ tm₁.σ) (v : tm₁.�
     (t : List (tm₂.Γ tm₂.k₀)) :
     TM2.stepAux (trStmt₁ q) (v, w) (combine S₁ S₂ t) = trCfg₁ w S₂ t (TM2.stepAux q v S₁) := by
   induction q generalizing v S₁ with
-  | branch f q₁ q₂ ih₁ ih₂ => simp [trStmt₁, ih₁, ih₂, apply_ite (trCfg₁ w S₂ t)]
+  | branch f q₁ q₂ ih₁ ih₂ => simp [trStmt₁, ih₁, ih₂]; cases f v <;> rfl
   | _ => simp_all [trStmt₁, trCfg₁]
 
 theorem stepAux_trStmt₂ (q : TM2.Stmt tm₂.Γ tm₂.Λ tm₂.σ) (v₁ : tm₁.σ) (v : tm₂.σ)
@@ -227,7 +227,7 @@ theorem stepAux_trStmt₂ (q : TM2.Stmt tm₂.Γ tm₂.Λ tm₂.σ) (v₁ : tm�
     TM2.stepAux (trStmt₂ q) (v₁, v, r) (combine S₁ S₂ t) =
       trCfg₂ v₁ r S₁ t (TM2.stepAux q v S₂) := by
   induction q generalizing v S₂ with
-  | branch f q₁ q₂ ih₁ ih₂ => simp [trStmt₂, ih₁, ih₂, apply_ite (trCfg₂ v₁ r S₁ t)]
+  | branch f q₁ q₂ ih₁ ih₂ => simp [trStmt₂, ih₁, ih₂]; cases f v <;> rfl
   | _ => simp_all [trStmt₂, trCfg₂]
 
 variable (e : tm₁.Γ tm₁.k₁ → tm₂.Γ tm₂.k₀)
@@ -330,8 +330,8 @@ def TM2Outputs.comp {tm₁ tm₂ : FinTM2} (e : tm₁.Γ tm₁.k₁ → tm₂.Γ
   evals_in_steps := by
     subst hy
     rw [initList_machine, Option.map_some _ (haltList (machine e)), haltList_machine]
-    exact (((h₁.map _ (step_trCfg₁ e _ _ _)).trans _ _ _ _ (transfers e y)).trans _ _ _ _
-      (h₂.map _ (step_trCfg₂ e _ _ _ _))).evals_in_steps
+    exact (((EvalsTo.map _ (step_trCfg₁ e _ _ _) h₁).trans _ _ _ _ (transfers e y)).trans _ _ _ _
+      (EvalsTo.map _ (step_trCfg₂ e _ _ _ _) h₂)).evals_in_steps
 
 /-- Composition of polynomial-time machines whose intermediate output is no longer than the
 input: it runs the machine for `f`, moves the output onto the input stack of the machine for `g`,
@@ -355,7 +355,6 @@ noncomputable def TM2ComputableInPolyTime.comp_of_length_le {α β γ αΓ βΓ 
           have h₂ := (hg.outputsFun (f a)).steps_le_m.trans (polynomial_eval_mono hg.time hq)
           simp only [TM2Outputs.comp, TM2OutputsInTime.toTM2Outputs, List.length_map,
             Polynomial.eval_add, Polynomial.eval_mul, Polynomial.eval_X, Polynomial.eval_ofNat]
-          simp only [List.length_map] at h₁ h₂
           omega } }
 
 /-! ### A machine for the first projection -/
@@ -363,13 +362,18 @@ noncomputable def TM2ComputableInPolyTime.comp_of_length_le {α β γ αΓ βΓ 
 /-- Stacks of `fstComputer`: input, a scratch stack, output. -/
 inductive FstStack
   | inp | tmp | out
-  deriving DecidableEq, Fintype
+  deriving DecidableEq
+
+instance : Fintype FstStack := ⟨{FstStack.inp, FstStack.tmp, FstStack.out}, fun x ↦ by cases x <;> simp⟩
 
 /-- Labels of `fstComputer`. `start` reads a block marker, `bit` reads a payload bit, `drain`
 empties the rest of the input and `emit` moves the scratch stack onto the output stack. -/
 inductive FstLabel
   | start | bit | drain | emit
-  deriving DecidableEq, Fintype
+  deriving DecidableEq
+
+instance : Fintype FstLabel :=
+  ⟨{FstLabel.start, FstLabel.bit, FstLabel.drain, FstLabel.emit}, fun x ↦ by cases x <;> simp⟩
 
 open FstStack FstLabel Turing.TM2.Stmt
 
@@ -385,7 +389,7 @@ def fstProg : FstLabel → TM2.Stmt (fun _ : FstStack ↦ Bool) FstLabel (Option
 
 /-- A TM2 machine that maps `delimit u ++ v` to `u`, so it computes `Prod.fst` for the bitstring
 encoding of pairs. -/
-def fstComputer : FinTM2 where
+abbrev fstComputer : FinTM2 where
   K := FstStack
   k₀ := inp
   k₁ := out
@@ -420,6 +424,14 @@ abbrev run (n : ℕ) : Option (TM2.Cfg (fun _ : FstStack ↦ Bool) FstLabel (Opt
     Option (TM2.Cfg (fun _ : FstStack ↦ Bool) FstLabel (Option Bool)) :=
   (flip bind (TM2.step fstProg))^[n]
 
+theorem run_add (m n : ℕ) (x : Option (TM2.Cfg (fun _ : FstStack ↦ Bool) FstLabel (Option Bool))) :
+    run (m + n) x = run m (run n x) :=
+  Function.iterate_add_apply _ _ _ _
+
+theorem run_succ (n : ℕ) (x : Option (TM2.Cfg (fun _ : FstStack ↦ Bool) FstLabel (Option Bool))) :
+    run (n + 1) x = run n (flip bind (TM2.step fstProg) x) :=
+  Function.iterate_succ_apply _ _ _
+
 open BitstringEncoding in
 /-- Reading the self-delimiting block `delimit u` pushes `u` onto the scratch stack in reverse. -/
 theorem run_start (u r t c : List Bool) (v : Option Bool) :
@@ -428,10 +440,10 @@ theorem run_start (u r t c : List Bool) (v : Option Bool) :
   induction u generalizing t v with
   | nil => simp [run, flip, delimit, fstProg]
   | cons b u ih =>
-    rw [show 2 * (b :: u).length + 1 = 2 * u.length + 1 + 2 by simp; omega,
-      Function.iterate_add_apply]
+    rw [show 2 * (b :: u).length + 1 = 2 * u.length + 1 + 2 by simp; omega, run_add]
     have h₂ : run 2 (some ⟨some start, v, stks (delimit (b :: u) ++ r) t c⟩) =
         some ⟨some start, some b, stks (delimit u ++ r) (b :: t) c⟩ := by
+      show run 1 (run 1 _) = _
       simp [run, flip, delimit, fstProg]
     rw [h₂, ih]
     simp
@@ -443,8 +455,10 @@ theorem run_drain (r t c : List Bool) (v : Option Bool) :
   induction r generalizing v with
   | nil => simp [run, flip, fstProg]
   | cons b r ih =>
-    rw [Function.iterate_succ_apply]
-    simpa [run, flip, fstProg] using ih (some b)
+    have h₁ : flip bind (TM2.step fstProg) (some ⟨some drain, v, stks (b :: r) t c⟩) =
+        some ⟨some drain, some b, stks r t c⟩ := by
+      simp [run, flip, fstProg]
+    rw [List.length_cons, run_succ, h₁, ih]
 
 /-- `emit` moves the scratch stack onto the output stack, in reverse, and halts. -/
 theorem run_emit (t c : List Bool) (v : Option Bool) :
@@ -453,8 +467,11 @@ theorem run_emit (t c : List Bool) (v : Option Bool) :
   induction t generalizing c v with
   | nil => simp [run, flip, fstProg]
   | cons b t ih =>
-    rw [Function.iterate_succ_apply]
-    simpa [run, flip, fstProg] using ih (b :: c) (some b)
+    have h₁ : flip bind (TM2.step fstProg) (some ⟨some emit, v, stks [] (b :: t) c⟩) =
+        some ⟨some emit, some b, stks [] t (b :: c)⟩ := by
+      simp [run, flip, fstProg]
+    rw [List.length_cons, run_succ, h₁, ih]
+    simp
 
 open BitstringEncoding in
 /-- `fstComputer` maps `delimit u ++ r` to `u` in `3 * u.length + r.length + 3` steps. -/
@@ -463,15 +480,27 @@ theorem fstComputer_run (u r : List Bool) :
         (some (initList fstComputer (delimit u ++ r))) =
       some (haltList fstComputer u) := by
   have hi : initList fstComputer (delimit u ++ r) =
-      ⟨some start, none, stks (delimit u ++ r) [] []⟩ := by
-    rw [initList_eq]; congr 1; funext k; cases k <;> rfl
-  have hh : haltList fstComputer u = ⟨none, none, stks [] [] u⟩ := by
-    rw [haltList_eq]; congr 1; funext k; cases k <;> rfl
+      (⟨some start, none, stks (delimit u ++ r) [] []⟩ :
+        TM2.Cfg (fun _ : FstStack ↦ Bool) FstLabel (Option Bool)) := by
+    have hs : update (fun _ : FstStack ↦ ([] : List Bool)) inp (delimit u ++ r) =
+        stks (delimit u ++ r) [] [] := by
+      funext k; cases k <;> first | rfl | simp [Function.update]
+    exact (initList_eq fstComputer _).trans (congrArg (fun S ↦ (⟨some start, none, S⟩ :
+      TM2.Cfg (fun _ : FstStack ↦ Bool) FstLabel (Option Bool))) hs)
+  have hh : haltList fstComputer u =
+      (⟨none, none, stks [] [] u⟩ : TM2.Cfg (fun _ : FstStack ↦ Bool) FstLabel (Option Bool)) := by
+    have hs : update (fun _ : FstStack ↦ ([] : List Bool)) out u = stks [] [] u := by
+      funext k; cases k <;> first | rfl | simp [Function.update]
+    exact (haltList_eq fstComputer _).trans (congrArg (fun S ↦ (⟨none, none, S⟩ :
+      TM2.Cfg (fun _ : FstStack ↦ Bool) FstLabel (Option Bool))) hs)
+  have key : run ((u.reverse.length + 1) + ((r.length + 1) + (2 * u.length + 1)))
+      (some ⟨some start, none, stks (delimit u ++ r) [] []⟩) =
+        some ⟨none, none, stks [] [] u⟩ := by
+    rw [run_add (u.reverse.length + 1), run_add (r.length + 1), run_start, List.append_nil,
+      run_drain, run_emit, List.reverse_reverse, List.append_nil]
   rw [hi, hh, show 3 * u.length + r.length + 3 =
-      u.reverse.length + 1 + (r.length + 1 + (2 * u.length + 1)) by simp; omega,
-    Function.iterate_add_apply, Function.iterate_add_apply]
-  change run _ (run _ (run _ _)) = _
-  rw [run_start, List.append_nil, run_drain, run_emit, List.reverse_reverse, List.append_nil]
+      u.reverse.length + 1 + (r.length + 1 + (2 * u.length + 1)) by simp; omega]
+  exact key
 
 open BitstringEncoding in
 /-- `Prod.fst` is polynomial-time computable for the bitstring encoding of pairs. -/
@@ -485,7 +514,14 @@ noncomputable def fstComputableInPolyTime {α β : Type} [BitstringEncoding α] 
   outputsFun p :=
     { steps := 3 * (bitEncode p.1).length + (bitEncode p.2).length + 3
       evals_in_steps := by
-        simpa using fstComputer_run (bitEncode p.1) (bitEncode p.2)
+        have e₁ : List.map (Equiv.refl Bool).invFun (delimit (bitEncode p.1) ++ bitEncode p.2) =
+            delimit (bitEncode p.1) ++ bitEncode p.2 := List.map_id _
+        have e₂ : List.map (Equiv.refl Bool).invFun (bitEncode p.1) = bitEncode p.1 :=
+          List.map_id _
+        exact (congrArg (fun s ↦ (flip bind fstComputer.step)^[3 * (bitEncode p.1).length +
+            (bitEncode p.2).length + 3] (some (initList fstComputer s))) e₁).trans
+          ((fstComputer_run (bitEncode p.1) (bitEncode p.2)).trans
+            (congrArg (fun s ↦ some (haltList fstComputer s)) e₂.symm))
       steps_le_m := by
         change _ ≤ Polynomial.eval (delimit (bitEncode p.1) ++ bitEncode p.2).length _
         simp only [List.length_append, length_delimit, Polynomial.eval_add, Polynomial.eval_mul,
@@ -500,11 +536,15 @@ open ComplexityTheory BitstringEncoding
 theorem P_subset_BPP : P ⊆ BPP := by
   intro L hL
   obtain ⟨hL⟩ := hL
-  refine ⟨0, fun xw ↦ L xw.1, ⟨hL.comp_of_length_le fstComputableInPolyTime fun p ↦ ?_⟩,
+  refine ⟨0, L ∘ Prod.fst,
+    ⟨TM2ComputableInPolyTime.comp_of_length_le hL fstComputableInPolyTime fun p ↦ ?_⟩,
     fun x ↦ ?_⟩
   · change (bitEncode p.1).length ≤ (delimit (bitEncode p.1) ++ bitEncode p.2).length
     simp only [List.length_append, length_delimit]
     omega
-  · simp
+  · first
+      | (norm_num; done)
+      | (simp; done)
+      | (simp; norm_num)
 
 end PSubsetBPP
